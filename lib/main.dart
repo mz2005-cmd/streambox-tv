@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 const String kFavoritesPrefsKey = 'streambox_favorite_urls';
+const String kHistoryPrefsKey = 'streambox_history_urls';
+const String kHiddenPrefsKey = 'streambox_hidden_urls';
 const String kCustomPlaylistsPrefsKey = 'streambox_custom_playlists';
 const String kActivePlaylistIdPrefsKey = 'streambox_active_playlist_id';
 
@@ -61,11 +63,7 @@ class PlaylistSource {
     this.isPreset = false,
   });
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'url': url,
-      };
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'url': url};
 
   factory PlaylistSource.fromJson(Map<String, dynamic> json) => PlaylistSource(
         id: json['id'] as String,
@@ -75,29 +73,72 @@ class PlaylistSource {
       );
 }
 
+// Predefined Global, Language, and Country Playlists
 const List<PlaylistSource> kPresetPlaylists = [
   PlaylistSource(
     id: 'preset_global',
-    name: 'Global (iptv-org)',
+    name: 'Global (All)',
     url: 'https://iptv-org.github.io/iptv/index.m3u',
     isPreset: true,
   ),
   PlaylistSource(
+    id: 'preset_english',
+    name: 'English only',
+    url: 'https://iptv-org.github.io/iptv/languages/eng.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_urdu',
+    name: 'Urdu only',
+    url: 'https://iptv-org.github.io/iptv/languages/urd.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_arabic',
+    name: 'Arabic only',
+    url: 'https://iptv-org.github.io/iptv/languages/ara.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_us',
+    name: 'United States',
+    url: 'https://iptv-org.github.io/iptv/countries/us.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_uk',
+    name: 'United Kingdom',
+    url: 'https://iptv-org.github.io/iptv/countries/uk.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
     id: 'preset_in',
-    name: 'India (iptv-org)',
+    name: 'India',
     url: 'https://iptv-org.github.io/iptv/countries/in.m3u',
     isPreset: true,
   ),
   PlaylistSource(
     id: 'preset_pk',
-    name: 'Pakistan (iptv-org)',
+    name: 'Pakistan',
     url: 'https://iptv-org.github.io/iptv/countries/pk.m3u',
     isPreset: true,
   ),
   PlaylistSource(
-    id: 'preset_us',
-    name: 'United States (iptv-org)',
-    url: 'https://iptv-org.github.io/iptv/countries/us.m3u',
+    id: 'preset_sa',
+    name: 'Saudi Arabia',
+    url: 'https://iptv-org.github.io/iptv/countries/sa.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_eg',
+    name: 'Egypt',
+    url: 'https://iptv-org.github.io/iptv/countries/eg.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_tr',
+    name: 'Turkey',
+    url: 'https://iptv-org.github.io/iptv/countries/tr.m3u',
     isPreset: true,
   ),
 ];
@@ -135,8 +176,9 @@ class CategoryInfo {
 }
 
 const List<CategoryInfo> kCategories = [
+  CategoryInfo(id: 'All', title: 'All Channels', icon: Icons.apps, color: Color(0xFF607D8B)),
   CategoryInfo(id: 'Favorites', title: 'Favorites', icon: Icons.star, color: Color(0xFFFFB300)),
-  CategoryInfo(id: 'All', title: 'All', icon: Icons.apps, color: Color(0xFF607D8B)),
+  CategoryInfo(id: 'Recent', title: 'Recently Watched', icon: Icons.history, color: Color(0xFF8BC34A)),
   CategoryInfo(id: 'Kids', title: 'Kids', icon: Icons.child_care, color: Color(0xFFFF9800)),
   CategoryInfo(id: 'Movies', title: 'Movies', icon: Icons.movie, color: Color(0xFFE50914)),
   CategoryInfo(id: 'Sports', title: 'Sports', icon: Icons.sports_soccer, color: Color(0xFF4CAF50)),
@@ -144,31 +186,6 @@ const List<CategoryInfo> kCategories = [
   CategoryInfo(id: 'Music', title: 'Music', icon: Icons.music_note, color: Color(0xFF9C27B0)),
   CategoryInfo(id: 'Entertainment', title: 'Entertainment', icon: Icons.tv, color: Color(0xFF00BCD4)),
 ];
-
-const Map<String, String> kCountryNames = {
-  'ALL': 'All Countries',
-  'US': 'United States',
-  'GB': 'United Kingdom',
-  'UK': 'United Kingdom',
-  'CA': 'Canada',
-  'AU': 'Australia',
-  'IN': 'India',
-  'PK': 'Pakistan',
-  'ES': 'Spain',
-  'MX': 'Mexico',
-  'FR': 'France',
-  'DE': 'Germany',
-  'IT': 'Italy',
-  'BR': 'Brazil',
-  'JP': 'Japan',
-  'KR': 'South Korea',
-  'AE': 'UAE',
-  'SA': 'Saudi Arabia',
-  'TR': 'Turkey',
-  'OTHER': 'Other / International',
-};
-
-String countryDisplayName(String code) => kCountryNames[code] ?? code;
 
 List<TvChannel> parseM3uPlaylist(String rawText) {
   final List<TvChannel> channels = [];
@@ -204,13 +221,12 @@ List<TvChannel> parseM3uPlaylist(String rawText) {
       currentName = commaIndex != -1 ? line.substring(commaIndex + 1).trim() : 'Unknown Channel';
       currentQuality = qualityRegex.firstMatch(currentName)?.group(1) ?? 'Auto';
     } else if (!line.startsWith('#') && currentName != null) {
-      final matchedCategory = _mapGroupToCategory(currentGroup);
       channels.add(
         TvChannel(
           name: currentName,
           url: line,
           logo: currentLogo,
-          category: matchedCategory,
+          category: _mapGroupToCategory(currentGroup),
           countryCode: currentCountry,
           advertisedQuality: currentQuality,
         ),
@@ -248,18 +264,17 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final TextEditingController _searchController = TextEditingController();
-
   List<PlaylistSource> _customPlaylists = [];
   PlaylistSource _activePlaylist = kPresetPlaylists.first;
 
   List<TvChannel> _allChannels = [];
   Set<String> _favoriteUrls = {};
-  List<String> _availableCountries = ['ALL'];
+  List<String> _historyUrls = [];
+  Set<String> _hiddenUrls = {};
 
   String _selectedCategory = 'All';
-  String _selectedCountry = 'ALL';
   String _searchQuery = '';
+  bool _sidebarExpanded = false;
   bool _isLoading = true;
   String? _errorMessage;
 
@@ -271,16 +286,13 @@ class _HomeScreenState extends State<HomeScreen> {
     _initAppData();
   }
 
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
   Future<void> _initAppData() async {
     final prefs = await SharedPreferences.getInstance();
 
     final savedFavs = prefs.getStringList(kFavoritesPrefsKey) ?? [];
+    final savedHistory = prefs.getStringList(kHistoryPrefsKey) ?? [];
+    final savedHidden = prefs.getStringList(kHiddenPrefsKey) ?? [];
+
     final rawCustom = prefs.getString(kCustomPlaylistsPrefsKey);
     List<PlaylistSource> loadedCustom = [];
     if (rawCustom != null && rawCustom.isNotEmpty) {
@@ -302,6 +314,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     setState(() {
       _favoriteUrls = savedFavs.toSet();
+      _historyUrls = savedHistory;
+      _hiddenUrls = savedHidden.toSet();
       _customPlaylists = loadedCustom;
       _activePlaylist = active;
     });
@@ -320,8 +334,8 @@ class _HomeScreenState extends State<HomeScreen> {
     await prefs.setString(kActivePlaylistIdPrefsKey, playlist.id);
     setState(() {
       _activePlaylist = playlist;
-      _selectedCountry = 'ALL';
       _selectedCategory = 'All';
+      _searchQuery = '';
     });
     await _loadPlaylist();
   }
@@ -336,6 +350,34 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     });
     await prefs.setStringList(kFavoritesPrefsKey, _favoriteUrls.toList());
+  }
+
+  Future<void> _recordWatched(TvChannel channel) async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _historyUrls.remove(channel.url);
+      _historyUrls.insert(0, channel.url);
+      if (_historyUrls.length > 15) {
+        _historyUrls = _historyUrls.sublist(0, 15);
+      }
+    });
+    await prefs.setStringList(kHistoryPrefsKey, _historyUrls);
+  }
+
+  Future<void> _hideChannel(TvChannel channel) async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _hiddenUrls.add(channel.url);
+    });
+    await prefs.setStringList(kHiddenPrefsKey, _hiddenUrls.toList());
+  }
+
+  Future<void> _restoreHiddenChannels() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _hiddenUrls.clear();
+    });
+    await prefs.remove(kHiddenPrefsKey);
   }
 
   Future<void> _loadPlaylist() async {
@@ -353,17 +395,9 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       final parsed = await compute(parseM3uPlaylist, response.body);
 
-      final Map<String, int> countryCounts = {};
-      for (final ch in parsed) {
-        countryCounts[ch.countryCode] = (countryCounts[ch.countryCode] ?? 0) + 1;
-      }
-      final sortedCountries = countryCounts.keys.toList()
-        ..sort((a, b) => (countryCounts[b] ?? 0).compareTo(countryCounts[a] ?? 0));
-
       if (!mounted) return;
       setState(() {
         _allChannels = parsed;
-        _availableCountries = ['ALL', ...sortedCountries];
         _isLoading = false;
       });
     } catch (e) {
@@ -377,7 +411,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<TvChannel> _getFilteredChannels() {
     final query = _searchQuery.trim().toLowerCase();
+
+    if (_selectedCategory == 'Recent') {
+      final Map<String, TvChannel> byUrl = {
+        for (final ch in _allChannels)
+          if (!_hiddenUrls.contains(ch.url)) ch.url: ch,
+      };
+      final recent = <TvChannel>[];
+      for (final url in _historyUrls) {
+        final ch = byUrl[url];
+        if (ch != null && (query.isEmpty || ch.name.toLowerCase().contains(query))) {
+          recent.add(ch);
+        }
+      }
+      return recent;
+    }
+
     final filtered = _allChannels.where((ch) {
+      if (_hiddenUrls.contains(ch.url)) return false;
       if (_selectedCategory == 'Favorites' && !_favoriteUrls.contains(ch.url)) {
         return false;
       }
@@ -386,23 +437,59 @@ class _HomeScreenState extends State<HomeScreen> {
           ch.category != _selectedCategory) {
         return false;
       }
-      if (_selectedCountry != 'ALL' && ch.countryCode != _selectedCountry) {
-        return false;
-      }
       if (query.isNotEmpty && !ch.name.toLowerCase().contains(query)) {
         return false;
       }
       return true;
     }).toList();
 
-    // Only cap the massive unfiltered Global list; show all channels for regional/custom lists or searches
-    if (_activePlaylist.id == 'preset_global' &&
-        _selectedCountry == 'ALL' &&
-        query.isEmpty &&
-        filtered.length > 500) {
+    if (_activePlaylist.id == 'preset_global' && query.isEmpty && filtered.length > 500) {
       return filtered.take(500).toList();
     }
     return filtered;
+  }
+
+  void _openSearchDialog() {
+    final ctrl = TextEditingController(text: _searchQuery);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1C1C1C),
+          title: const Text('Search Channels'),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            onSubmitted: (val) {
+              setState(() => _searchQuery = val.trim());
+              Navigator.pop(dialogContext);
+            },
+            decoration: const InputDecoration(
+              hintText: 'Type channel name...',
+              filled: true,
+              fillColor: Color(0xFF2A2A2A),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                setState(() => _searchQuery = '');
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('Clear'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+              onPressed: () {
+                setState(() => _searchQuery = ctrl.text.trim());
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('Search', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   void _openPlaylistManagerDialog() {
@@ -418,12 +505,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Icon(Icons.playlist_play, color: Color(0xFFE50914), size: 28),
                   SizedBox(width: 8),
-                  Text('Playlist Manager', style: TextStyle(fontWeight: FontWeight.bold)),
+                  Text('Playlists & Regions', style: TextStyle(fontWeight: FontWeight.bold)),
                 ],
               ),
               content: SizedBox(
                 width: 440,
-                height: 400,
+                height: 420,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -499,7 +586,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     child: Row(
                                       children: [
                                         Icon(
-                                          isActive ? Icons.check_circle : Icons.tv,
+                                          isActive ? Icons.check_circle : Icons.public,
                                           size: 18,
                                           color: Colors.white,
                                         ),
@@ -711,58 +798,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _openCountryPicker() {
-    showDialog<void>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF1F1F1F),
-          title: const Text('Filter by Country', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: SizedBox(
-            width: 360,
-            height: 400,
-            child: ListView.builder(
-              itemCount: _availableCountries.length,
-              itemBuilder: (context, index) {
-                final code = _availableCountries[index];
-                final isSelected = code == _selectedCountry;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: TvFocusableCard(
-                    autofocus: isSelected,
-                    backgroundColor: isSelected ? const Color(0xFFE50914) : const Color(0xFF2B2B2B),
-                    borderRadius: 10,
-                    onTap: () {
-                      setState(() => _selectedCountry = code);
-                      Navigator.pop(context);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      child: Row(
-                        children: [
-                          Text(
-                            countryDisplayName(code),
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                          ),
-                          const Spacer(),
-                          if (code != 'ALL')
-                            Text(
-                              code,
-                              style: const TextStyle(fontSize: 13, color: Colors.white70),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   void _openChannelOptionsDialog(TvChannel channel) {
     final isFav = _favoriteUrls.contains(channel.url);
     showDialog<void>(
@@ -772,37 +807,13 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: const Color(0xFF1F1F1F),
           title: Text(channel.name, maxLines: 2, overflow: TextOverflow.ellipsis),
           content: SizedBox(
-            width: 360,
+            width: 340,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '${channel.category} • ${countryDisplayName(channel.countryCode)} • ${channel.advertisedQuality}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 14),
-                ),
-                const SizedBox(height: 16),
                 TvFocusableCard(
                   autofocus: true,
-                  backgroundColor: const Color(0xFFE50914),
-                  borderRadius: 10,
-                  onTap: () {
-                    Navigator.pop(context);
-                    _openPlayer(channel);
-                  },
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    child: Row(
-                      children: [
-                        Icon(Icons.play_arrow, color: Colors.white),
-                        SizedBox(width: 10),
-                        Text('Play Channel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TvFocusableCard(
                   backgroundColor: const Color(0xFF2D2D2D),
                   borderRadius: 10,
                   onTap: () async {
@@ -813,10 +824,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     child: Row(
                       children: [
-                        Icon(
-                          isFav ? Icons.star : Icons.star_border,
-                          color: const Color(0xFFFFB300),
-                        ),
+                        Icon(isFav ? Icons.star : Icons.star_border, color: const Color(0xFFFFB300)),
                         const SizedBox(width: 10),
                         Text(
                           isFav ? 'Remove from Favorites' : 'Add to Favorites',
@@ -827,17 +835,22 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF141414),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    'Stream URL:\n${channel.url}',
-                    style: const TextStyle(fontSize: 11, color: Colors.white60),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
+                TvFocusableCard(
+                  backgroundColor: const Color(0xFF3A1F1F),
+                  borderRadius: 10,
+                  onTap: () async {
+                    await _hideChannel(channel);
+                    if (context.mounted) Navigator.pop(context);
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    child: Row(
+                      children: [
+                        Icon(Icons.visibility_off, color: Colors.redAccent),
+                        SizedBox(width: 10),
+                        Text('Hide Dead Channel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -848,14 +861,57 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _openPlayer(TvChannel channel) {
+  void _openPlayer(List<TvChannel> currentList, int index) {
+    final channel = currentList[index];
+    _recordWatched(channel);
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => PlayerScreen(
-          channel: channel,
-          isFavorite: _favoriteUrls.contains(channel.url),
-          onToggleFavorite: () => _toggleFavorite(channel),
+          playlist: currentList,
+          initialIndex: index,
+          favoriteUrls: _favoriteUrls,
+          onToggleFavorite: _toggleFavorite,
+          onHideChannel: _hideChannel,
+          onChannelWatched: _recordWatched,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSidebarItem({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool isSelected = false,
+    Color iconColor = Colors.white,
+    bool autofocus = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      child: TvFocusableCard(
+        autofocus: autofocus,
+        backgroundColor: isSelected ? const Color(0xFFE50914) : Colors.transparent,
+        borderRadius: 10,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Icon(icon, size: 22, color: isSelected ? Colors.white : iconColor),
+              if (_sidebarExpanded) ...[
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -867,198 +923,136 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            // Compact Top Bar
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-              child: Row(
-                children: [
-                  const Icon(Icons.live_tv, color: Color(0xFFE50914), size: 28),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'STREAMBOX',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.2,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-
-                  // Search Bar
-                  Expanded(
-                    child: SizedBox(
-                      height: 42,
-                      child: TextField(
-                        controller: _searchController,
-                        onChanged: (val) => setState(() => _searchQuery = val),
-                        style: const TextStyle(fontSize: 15, color: Colors.white),
-                        decoration: InputDecoration(
-                          hintText: 'Search channels...',
-                          hintStyle: const TextStyle(color: Colors.white54),
-                          prefixIcon: const Icon(Icons.search, size: 20, color: Colors.white70),
-                          suffixIcon: _searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.close, size: 18, color: Colors.white70),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _searchQuery = '');
-                                  },
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: const Color(0xFF262626),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide.none,
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: const BorderSide(color: Colors.white, width: 2),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-
-                  // Playlist Manager Button
-                  TvFocusableCard(
-                    onTap: _openPlaylistManagerDialog,
-                    borderRadius: 24,
-                    backgroundColor: const Color(0xFF262626),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            // Pluto-Style Auto-Hiding Left Sidebar
+            FocusScope(
+              onFocusChange: (hasFocus) {
+                if (_sidebarExpanded != hasFocus) {
+                  setState(() => _sidebarExpanded = hasFocus);
+                }
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                width: _sidebarExpanded ? 230 : 66,
+                color: const Color(0xFF1A1A1A),
+                child: Column(
+                  children: [
+                    // App Brand Header
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 12, 12),
                       child: Row(
                         children: [
-                          const Icon(Icons.playlist_play, size: 19, color: Color(0xFFE50914)),
-                          const SizedBox(width: 5),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 110),
-                            child: Text(
-                              _activePlaylist.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                          const Icon(Icons.live_tv, color: Color(0xFFE50914), size: 28),
+                          if (_sidebarExpanded) ...[
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Text(
+                                'STREAMBOX',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 1.2,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    // Scrollable Navigation Items
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          _buildSidebarItem(
+                            icon: Icons.search,
+                            label: _searchQuery.isEmpty ? 'Search' : 'Search: $_searchQuery',
+                            iconColor: _searchQuery.isEmpty ? Colors.white70 : const Color(0xFFE50914),
+                            onTap: _openSearchDialog,
+                          ),
+                          _buildSidebarItem(
+                            icon: Icons.playlist_play,
+                            label: _activePlaylist.name,
+                            iconColor: const Color(0xFFE50914),
+                            onTap: _openPlaylistManagerDialog,
+                          ),
+                          _buildSidebarItem(
+                            icon: Icons.refresh,
+                            label: 'Reload List',
+                            iconColor: Colors.white70,
+                            onTap: _loadPlaylist,
+                          ),
+                          const Divider(color: Colors.white12, height: 18, indent: 12, endIndent: 12),
+                          ...kCategories.map(
+                            (cat) => _buildSidebarItem(
+                              icon: cat.icon,
+                              label: cat.title,
+                              iconColor: cat.color,
+                              isSelected: _selectedCategory == cat.id,
+                              onTap: () => setState(() => _selectedCategory = cat.id),
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // Country Filter Button
-                  TvFocusableCard(
-                    onTap: _openCountryPicker,
-                    borderRadius: 24,
-                    backgroundColor: _selectedCountry == 'ALL'
-                        ? const Color(0xFF262626)
-                        : const Color(0xFFE50914),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.public, size: 18, color: Colors.white),
-                          const SizedBox(width: 5),
-                          Text(
-                            _selectedCountry == 'ALL' ? 'Country' : _selectedCountry,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // Reload Button
-                  TvFocusableCard(
-                    onTap: _loadPlaylist,
-                    borderRadius: 24,
-                    child: const Padding(
-                      padding: EdgeInsets.all(9),
-                      child: Icon(Icons.refresh, color: Colors.white, size: 20),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Compact Category Pills
-            SizedBox(
-              height: 54,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                scrollDirection: Axis.horizontal,
-                itemCount: kCategories.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (context, index) {
-                  final cat = kCategories[index];
-                  final isSelected = cat.id == _selectedCategory;
-                  return TvFocusableCard(
-                    autofocus: index == 1,
-                    backgroundColor: isSelected ? cat.color : const Color(0xFF242424),
-                    borderRadius: 24,
-                    onTap: () => setState(() => _selectedCategory = cat.id),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(cat.icon, size: 20, color: Colors.white),
-                          const SizedBox(width: 8),
-                          Text(
-                            cat.title,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
+                          if (_hiddenUrls.isNotEmpty) ...[
+                            const Divider(color: Colors.white12, height: 18, indent: 12, endIndent: 12),
+                            _buildSidebarItem(
+                              icon: Icons.restore,
+                              label: 'Unhide (${_hiddenUrls.length})',
+                              iconColor: Colors.amber,
+                              onTap: _restoreHiddenChannels,
                             ),
-                          ),
+                          ],
                         ],
                       ),
-                    ),
-                  );
-                },
-              ),
-            ),
-
-            // Subtitle Row
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
-              child: Row(
-                children: [
-                  Text(
-                    '$_selectedCategory (${channels.length})',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white70,
-                    ),
-                  ),
-                  if (_selectedCountry != 'ALL') ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '• ${countryDisplayName(_selectedCountry)}',
-                      style: const TextStyle(fontSize: 14, color: Color(0xFFE50914)),
                     ),
                   ],
-                  const Spacer(),
-                  const Text(
-                    'Hold Select / Tap ⋮ for options',
-                    style: TextStyle(fontSize: 12, color: Colors.white54),
-                  ),
-                ],
+                ),
               ),
             ),
 
-            // Channel Grid
+            // Main Content Area
             Expanded(
-              child: _buildBody(channels),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Minimal Status Bar
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                    child: Row(
+                      children: [
+                        Text(
+                          '${_activePlaylist.name}  •  $_selectedCategory (${channels.length})',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (_searchQuery.isNotEmpty) ...[
+                          const SizedBox(width: 10),
+                          Chip(
+                            label: Text('Filter: $_searchQuery'),
+                            backgroundColor: const Color(0xFFE50914),
+                            deleteIcon: const Icon(Icons.close, size: 16),
+                            onDeleted: () => setState(() => _searchQuery = ''),
+                          ),
+                        ],
+                        const Spacer(),
+                        const Text(
+                          'Press ◀ for Menu  •  Hold Select for Options',
+                          style: TextStyle(fontSize: 12, color: Colors.white54),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Channel Grid
+                  Expanded(child: _buildBody(channels)),
+                ],
+              ),
             ),
           ],
         ),
@@ -1090,6 +1084,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Text(_errorMessage!, style: const TextStyle(fontSize: 17), textAlign: TextAlign.center),
             const SizedBox(height: 16),
             TvFocusableCard(
+              autofocus: true,
               onTap: _loadPlaylist,
               backgroundColor: const Color(0xFFE50914),
               borderRadius: 10,
@@ -1107,8 +1102,10 @@ class _HomeScreenState extends State<HomeScreen> {
       return Center(
         child: Text(
           _selectedCategory == 'Favorites'
-              ? 'No favorite channels yet.\nOpen any channel or hold Select to add one.'
-              : 'No channels match your filter.',
+              ? 'No favorite channels yet.\nStar a channel inside the player or hold Select on any card.'
+              : _selectedCategory == 'Recent'
+                  ? 'No recently watched channels yet.'
+                  : 'No channels found.',
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 17, color: Colors.white70),
         ),
@@ -1118,7 +1115,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return GridView.builder(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 175,
+        maxCrossAxisExtent: 170,
         childAspectRatio: 1.18,
         crossAxisSpacing: 12,
         mainAxisSpacing: 12,
@@ -1129,9 +1126,10 @@ class _HomeScreenState extends State<HomeScreen> {
         final isFav = _favoriteUrls.contains(channel.url);
 
         return TvFocusableCard(
+          autofocus: index == 0,
           backgroundColor: const Color(0xFF202020),
           borderRadius: 12,
-          onTap: () => _openPlayer(channel),
+          onTap: () => _openPlayer(channels, index),
           onLongPress: () => _openChannelOptionsDialog(channel),
           child: Stack(
             children: [
@@ -1174,18 +1172,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   left: 6,
                   child: Icon(Icons.star, size: 16, color: Color(0xFFFFB300)),
                 ),
-              Positioned(
-                top: 2,
-                right: 2,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => _openChannelOptionsDialog(channel),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.more_vert, size: 16, color: Colors.white54),
-                  ),
-                ),
-              ),
             ],
           ),
         );
@@ -1227,7 +1213,7 @@ class _TvFocusableCardState extends State<TvFocusableCard> {
       child: Material(
         color: widget.backgroundColor,
         borderRadius: BorderRadius.circular(widget.borderRadius),
-        elevation: _isFocused ? 10 : 2,
+        elevation: _isFocused ? 10 : 0,
         child: InkWell(
           autofocus: widget.autofocus,
           borderRadius: BorderRadius.circular(widget.borderRadius),
@@ -1251,15 +1237,21 @@ class _TvFocusableCardState extends State<TvFocusableCard> {
 }
 
 class PlayerScreen extends StatefulWidget {
-  final TvChannel channel;
-  final bool isFavorite;
-  final Future<void> Function() onToggleFavorite;
+  final List<TvChannel> playlist;
+  final int initialIndex;
+  final Set<String> favoriteUrls;
+  final Future<void> Function(TvChannel) onToggleFavorite;
+  final Future<void> Function(TvChannel) onHideChannel;
+  final Future<void> Function(TvChannel) onChannelWatched;
 
   const PlayerScreen({
     super.key,
-    required this.channel,
-    required this.isFavorite,
+    required this.playlist,
+    required this.initialIndex,
+    required this.favoriteUrls,
     required this.onToggleFavorite,
+    required this.onHideChannel,
+    required this.onChannelWatched,
   });
 
   @override
@@ -1270,18 +1262,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
   VideoPlayerController? _videoController;
   ChewieController? _chewieController;
 
-  late bool _isFavorite;
+  late int _currentIndex;
+  late Set<String> _localFavorites;
   String? _error;
   double _playbackSpeed = 1.0;
   String _aspectMode = 'Auto';
   bool _isMuted = false;
   bool _showTopBar = true;
 
+  TvChannel get _currentChannel => widget.playlist[_currentIndex];
+  bool get _isFavorite => _localFavorites.contains(_currentChannel.url);
+
   @override
   void initState() {
     super.initState();
-    _isFavorite = widget.isFavorite;
+    _currentIndex = widget.initialIndex;
+    _localFavorites = Set<String>.from(widget.favoriteUrls);
     _initPlayer();
+  }
+
+  Future<void> _switchChannel(int delta) async {
+    if (widget.playlist.length <= 1) return;
+    final nextIndex = (_currentIndex + delta + widget.playlist.length) % widget.playlist.length;
+    setState(() => _currentIndex = nextIndex);
+    await widget.onChannelWatched(_currentChannel);
+    await _initPlayer();
   }
 
   Future<void> _initPlayer() async {
@@ -1294,7 +1299,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
 
     try {
-      final videoController = VideoPlayerController.networkUrl(Uri.parse(widget.channel.url));
+      final videoController = VideoPlayerController.networkUrl(Uri.parse(_currentChannel.url));
       _videoController = videoController;
       await videoController.initialize();
       await videoController.setVolume(_isMuted ? 0.0 : 1.0);
@@ -1338,9 +1343,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String _liveResolutionLabel() {
     final size = _videoController?.value.size;
     if (size == null || size.width == 0 || size.height == 0) {
-      return widget.channel.advertisedQuality;
+      return _currentChannel.advertisedQuality;
     }
     return '${size.width.toInt()}×${size.height.toInt()}';
+  }
+
+  Future<void> _toggleCurrentFavorite() async {
+    final ch = _currentChannel;
+    await widget.onToggleFavorite(ch);
+    if (!mounted) return;
+    setState(() {
+      if (_localFavorites.contains(ch.url)) {
+        _localFavorites.remove(ch.url);
+      } else {
+        _localFavorites.add(ch.url);
+      }
+    });
+  }
+
+  Future<void> _hideCurrentChannel() async {
+    await widget.onHideChannel(_currentChannel);
+    if (!mounted) return;
+    Navigator.pop(context);
   }
 
   Future<void> _setSpeed(double speed) async {
@@ -1377,7 +1401,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      widget.channel.name,
+                      _currentChannel.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
@@ -1398,11 +1422,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         iconColor: const Color(0xFFFFB300),
                         label: _isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
                         onTap: () async {
-                          await widget.onToggleFavorite();
-                          if (mounted) {
-                            setState(() => _isFavorite = !_isFavorite);
-                            setDialogState(() {});
-                          }
+                          await _toggleCurrentFavorite();
+                          setDialogState(() {});
                         },
                       ),
                       const SizedBox(height: 8),
@@ -1430,6 +1451,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onTap: () {
                           Navigator.pop(dialogContext);
                           _initPlayer();
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      _toolActionTile(
+                        icon: Icons.visibility_off,
+                        iconColor: Colors.redAccent,
+                        label: 'Hide Dead Channel',
+                        onTap: () {
+                          Navigator.pop(dialogContext);
+                          _hideCurrentChannel();
                         },
                       ),
                       const SizedBox(height: 14),
@@ -1515,17 +1546,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _detailRow('Channel', widget.channel.name),
+                _detailRow('Channel', _currentChannel.name),
                 _detailRow('Live Resolution', resolution),
                 _detailRow('Aspect Ratio', ratio),
                 _detailRow('Playback Speed', '${_playbackSpeed}x'),
-                _detailRow('Category', widget.channel.category),
-                _detailRow('Country', countryDisplayName(widget.channel.countryCode)),
+                _detailRow('Category', _currentChannel.category),
                 _detailRow('Buffering', (val?.isBuffering ?? false) ? 'Yes' : 'No'),
                 const SizedBox(height: 10),
                 const Text('Stream URL:', style: TextStyle(fontSize: 12, color: Colors.white54)),
                 const SizedBox(height: 4),
-                Text(widget.channel.url, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                Text(_currentChannel.url, style: const TextStyle(fontSize: 12, color: Colors.white70)),
               ],
             ),
           ),
@@ -1613,25 +1643,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 18),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.center,
               children: [
                 TvFocusableCard(
                   autofocus: true,
                   backgroundColor: const Color(0xFFE50914),
                   onTap: () => Navigator.pop(context),
                   child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-                    child: Text('Go Back', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    child: Text('Go Back', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                   ),
                 ),
-                const SizedBox(width: 12),
+                TvFocusableCard(
+                  backgroundColor: const Color(0xFF2D2D2D),
+                  onTap: () => _switchChannel(1),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    child: Text('Next Channel', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                  ),
+                ),
                 TvFocusableCard(
                   backgroundColor: const Color(0xFF2D2D2D),
                   onTap: _initPlayer,
                   child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-                    child: Text('Retry', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    child: Text('Retry', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                  ),
+                ),
+                TvFocusableCard(
+                  backgroundColor: const Color(0xFF4A1C1C),
+                  onTap: _hideCurrentChannel,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    child: Text('Hide Channel', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                   ),
                 ),
               ],
@@ -1644,157 +1691,180 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: _error != null
-                ? _buildErrorView()
-                : _chewieController != null
-                    ? Chewie(controller: _chewieController!)
-                    : Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const CircularProgressIndicator(color: Color(0xFFE50914), strokeWidth: 4),
-                            const SizedBox(height: 18),
-                            Text(
-                              'Tuning in to ${widget.channel.name}...',
-                              style: const TextStyle(fontSize: 19),
-                            ),
-                          ],
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.channelUp): () => _switchChannel(1),
+        const SingleActivator(LogicalKeyboardKey.channelDown): () => _switchChannel(-1),
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: _error != null
+                  ? _buildErrorView()
+                  : _chewieController != null
+                      ? Chewie(controller: _chewieController!)
+                      : Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CircularProgressIndicator(color: Color(0xFFE50914), strokeWidth: 4),
+                              const SizedBox(height: 18),
+                              Text(
+                                'Tuning in to ${_currentChannel.name}...',
+                                style: const TextStyle(fontSize: 19),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-          ),
+            ),
 
-          if (_showTopBar)
-            Positioned(
-              top: 14,
-              left: 16,
-              right: 16,
-              child: SafeArea(
-                child: Row(
-                  children: [
-                    TvFocusableCard(
-                      backgroundColor: const Color(0xB3000000),
-                      borderRadius: 24,
-                      onTap: () => Navigator.pop(context),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        child: Row(
-                          children: [
-                            Icon(Icons.arrow_back, size: 18, color: Colors.white),
-                            SizedBox(width: 6),
-                            Text('Back', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                          ],
+            if (_showTopBar)
+              Positioned(
+                top: 14,
+                left: 16,
+                right: 16,
+                child: SafeArea(
+                  child: Row(
+                    children: [
+                      TvFocusableCard(
+                        backgroundColor: const Color(0xB3000000),
+                        borderRadius: 24,
+                        onTap: () => Navigator.pop(context),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          child: Row(
+                            children: [
+                              Icon(Icons.arrow_back, size: 18, color: Colors.white),
+                              SizedBox(width: 4),
+                              Text('Back', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0x99000000),
-                          borderRadius: BorderRadius.circular(20),
+                      const SizedBox(width: 8),
+                      TvFocusableCard(
+                        backgroundColor: const Color(0xB3000000),
+                        borderRadius: 24,
+                        onTap: () => _switchChannel(-1),
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(Icons.skip_previous, size: 20, color: Colors.white),
                         ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                widget.channel.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(width: 6),
+                      TvFocusableCard(
+                        backgroundColor: const Color(0xB3000000),
+                        borderRadius: 24,
+                        onTap: () => _switchChannel(1),
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(Icons.skip_next, size: 20, color: Colors.white),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0x99000000),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _currentChannel.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE50914),
-                                borderRadius: BorderRadius.circular(6),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE50914),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  _liveResolutionLabel(),
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
                               ),
-                              child: Text(
-                                _liveResolutionLabel(),
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    TvFocusableCard(
-                      backgroundColor: const Color(0xB3000000),
-                      borderRadius: 24,
-                      onTap: () async {
-                        await widget.onToggleFavorite();
-                        if (mounted) setState(() => _isFavorite = !_isFavorite);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.all(9),
-                        child: Icon(
-                          _isFavorite ? Icons.star : Icons.star_border,
-                          size: 20,
-                          color: const Color(0xFFFFB300),
+                      const SizedBox(width: 8),
+                      TvFocusableCard(
+                        backgroundColor: const Color(0xB3000000),
+                        borderRadius: 24,
+                        onTap: _toggleCurrentFavorite,
+                        child: Padding(
+                          padding: const EdgeInsets.all(9),
+                          child: Icon(
+                            _isFavorite ? Icons.star : Icons.star_border,
+                            size: 20,
+                            color: const Color(0xFFFFB300),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    TvFocusableCard(
-                      backgroundColor: const Color(0xB3000000),
-                      borderRadius: 24,
-                      onTap: _openStreamToolsMenu,
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        child: Row(
-                          children: [
-                            Icon(Icons.tune, size: 18, color: Colors.white),
-                            SizedBox(width: 6),
-                            Text('Tools', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                          ],
+                      const SizedBox(width: 8),
+                      TvFocusableCard(
+                        backgroundColor: const Color(0xB3000000),
+                        borderRadius: 24,
+                        onTap: _openStreamToolsMenu,
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          child: Row(
+                            children: [
+                              Icon(Icons.tune, size: 18, color: Colors.white),
+                              SizedBox(width: 6),
+                              Text('Tools', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    TvFocusableCard(
-                      backgroundColor: const Color(0xB3000000),
-                      borderRadius: 24,
-                      onTap: () => setState(() => _showTopBar = false),
-                      child: const Padding(
-                        padding: EdgeInsets.all(9),
-                        child: Icon(Icons.visibility_off, size: 18, color: Colors.white70),
+                      const SizedBox(width: 8),
+                      TvFocusableCard(
+                        backgroundColor: const Color(0xB3000000),
+                        borderRadius: 24,
+                        onTap: () => setState(() => _showTopBar = false),
+                        child: const Padding(
+                          padding: EdgeInsets.all(9),
+                          child: Icon(Icons.visibility_off, size: 18, color: Colors.white70),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            )
-          else
-            Positioned(
-              top: 14,
-              right: 16,
-              child: SafeArea(
-                child: TvFocusableCard(
-                  backgroundColor: const Color(0x88000000),
-                  borderRadius: 20,
-                  onTap: () => setState(() => _showTopBar = true),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: Row(
-                      children: [
-                        Icon(Icons.tune, size: 16, color: Colors.white),
-                        SizedBox(width: 6),
-                        Text('Tools', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                      ],
+              )
+            else
+              Positioned(
+                top: 14,
+                right: 16,
+                child: SafeArea(
+                  child: TvFocusableCard(
+                    backgroundColor: const Color(0x88000000),
+                    borderRadius: 20,
+                    onTap: () => setState(() => _showTopBar = true),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(Icons.tune, size: 16, color: Colors.white),
+                          SizedBox(width: 6),
+                          Text('Tools', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
