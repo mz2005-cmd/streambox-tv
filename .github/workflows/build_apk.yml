@@ -1,0 +1,54 @@
+name: Build Android & Firestick APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch: # Allows you to manually click "Run workflow" anytime
+
+permissions:
+  contents: write # Required so GitHub can publish the APK to Releases
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Download repository files
+        uses: actions/checkout@v4
+
+      - name: 2. Set up Java 17 (required by Android)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 3. Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: 4. Auto-generate missing Android build scaffolding
+        run: |
+          mkdir -p /tmp/user_files
+          cp pubspec.yaml /tmp/user_files/pubspec.yaml
+          cp lib/main.dart /tmp/user_files/main.dart
+          cp android/app/src/main/AndroidManifest.xml /tmp/user_files/AndroidManifest.xml
+
+          flutter create . --platforms=android --project-name stream_box
+
+          cp /tmp/user_files/pubspec.yaml pubspec.yaml
+          cp /tmp/user_files/main.dart lib/main.dart
+          cp /tmp/user_files/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+
+      - name: 5. Download packages and build Release APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: 6. Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: StreamBox TV v1.0.${{ github.run_number }}
+          files: build/app/outputs/flutter-apk/app-release.apk
+          make_latest: true
