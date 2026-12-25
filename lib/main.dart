@@ -926,7 +926,9 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Row(
           children: [
             // Pluto-Style Auto-Hiding Left Sidebar
-            FocusScope(
+            Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
               onFocusChange: (hasFocus) {
                 if (_sidebarExpanded != hasFocus) {
                   setState(() => _sidebarExpanded = hasFocus);
