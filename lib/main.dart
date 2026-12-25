@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:chewie/chewie.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -6,8 +7,9 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
-const String kPlaylistUrl = 'https://iptv-org.github.io/iptv/index.m3u';
 const String kFavoritesPrefsKey = 'streambox_favorite_urls';
+const String kCustomPlaylistsPrefsKey = 'streambox_custom_playlists';
+const String kActivePlaylistIdPrefsKey = 'streambox_active_playlist_id';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,6 +47,60 @@ class StreamBoxApp extends StatelessWidget {
     );
   }
 }
+
+class PlaylistSource {
+  final String id;
+  final String name;
+  final String url;
+  final bool isPreset;
+
+  const PlaylistSource({
+    required this.id,
+    required this.name,
+    required this.url,
+    this.isPreset = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'url': url,
+      };
+
+  factory PlaylistSource.fromJson(Map<String, dynamic> json) => PlaylistSource(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        url: json['url'] as String,
+        isPreset: false,
+      );
+}
+
+const List<PlaylistSource> kPresetPlaylists = [
+  PlaylistSource(
+    id: 'preset_global',
+    name: 'Global (iptv-org)',
+    url: 'https://iptv-org.github.io/iptv/index.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_in',
+    name: 'India (iptv-org)',
+    url: 'https://iptv-org.github.io/iptv/countries/in.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_pk',
+    name: 'Pakistan (iptv-org)',
+    url: 'https://iptv-org.github.io/iptv/countries/pk.m3u',
+    isPreset: true,
+  ),
+  PlaylistSource(
+    id: 'preset_us',
+    name: 'United States (iptv-org)',
+    url: 'https://iptv-org.github.io/iptv/countries/us.m3u',
+    isPreset: true,
+  ),
+];
 
 class TvChannel {
   final String name;
@@ -112,11 +168,8 @@ const Map<String, String> kCountryNames = {
   'OTHER': 'Other / International',
 };
 
-String countryDisplayName(String code) {
-  return kCountryNames[code] ?? code;
-}
+String countryDisplayName(String code) => kCountryNames[code] ?? code;
 
-// Parses the full M3U file in a background isolate so the UI stays smooth
 List<TvChannel> parseM3uPlaylist(String rawText) {
   final List<TvChannel> channels = [];
   final lines = rawText.split('\n');
@@ -172,10 +225,10 @@ String _mapGroupToCategory(String rawGroup) {
   if (rawGroup.contains('kid') || rawGroup.contains('animation') || rawGroup.contains('cartoon')) {
     return 'Kids';
   }
-  if (rawGroup.contains('movie') || rawGroup.contains('cinema') || rawGroup.contains('film')) {
+  if (rawGroup.contains('movie') || rawGroup.contains('cinema') || rawGroup.contains('film') || rawGroup.contains('vod')) {
     return 'Movies';
   }
-  if (rawGroup.contains('sport')) {
+  if (rawGroup.contains('sport') || rawGroup.contains('cricket') || rawGroup.contains('football')) {
     return 'Sports';
   }
   if (rawGroup.contains('news')) {
@@ -197,6 +250,9 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchController = TextEditingController();
 
+  List<PlaylistSource> _customPlaylists = [];
+  PlaylistSource _activePlaylist = kPresetPlaylists.first;
+
   List<TvChannel> _allChannels = [];
   Set<String> _favoriteUrls = {};
   List<String> _availableCountries = ['ALL'];
@@ -207,11 +263,12 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLoading = true;
   String? _errorMessage;
 
+  List<PlaylistSource> get _allPlaylists => [...kPresetPlaylists, ..._customPlaylists];
+
   @override
   void initState() {
     super.initState();
-    _loadFavorites();
-    _loadPlaylist();
+    _initAppData();
   }
 
   @override
@@ -220,13 +277,53 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  Future<void> _loadFavorites() async {
+  Future<void> _initAppData() async {
     final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getStringList(kFavoritesPrefsKey) ?? [];
+
+    final savedFavs = prefs.getStringList(kFavoritesPrefsKey) ?? [];
+    final rawCustom = prefs.getString(kCustomPlaylistsPrefsKey);
+    List<PlaylistSource> loadedCustom = [];
+    if (rawCustom != null && rawCustom.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawCustom) as List<dynamic>;
+        loadedCustom = decoded
+            .map((e) => PlaylistSource.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } catch (_) {}
+    }
+
+    final savedActiveId = prefs.getString(kActivePlaylistIdPrefsKey);
+    final combined = [...kPresetPlaylists, ...loadedCustom];
+    final active = combined.firstWhere(
+      (p) => p.id == savedActiveId,
+      orElse: () => kPresetPlaylists.first,
+    );
+
     if (!mounted) return;
     setState(() {
-      _favoriteUrls = saved.toSet();
+      _favoriteUrls = savedFavs.toSet();
+      _customPlaylists = loadedCustom;
+      _activePlaylist = active;
     });
+
+    await _loadPlaylist();
+  }
+
+  Future<void> _saveCustomPlaylists() async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(_customPlaylists.map((p) => p.toJson()).toList());
+    await prefs.setString(kCustomPlaylistsPrefsKey, encoded);
+  }
+
+  Future<void> _selectPlaylist(PlaylistSource playlist) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(kActivePlaylistIdPrefsKey, playlist.id);
+    setState(() {
+      _activePlaylist = playlist;
+      _selectedCountry = 'ALL';
+      _selectedCategory = 'All';
+    });
+    await _loadPlaylist();
   }
 
   Future<void> _toggleFavorite(TvChannel channel) async {
@@ -248,13 +345,14 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     try {
-      final response = await http.get(Uri.parse(kPlaylistUrl)).timeout(const Duration(seconds: 30));
+      final response = await http
+          .get(Uri.parse(_activePlaylist.url))
+          .timeout(const Duration(seconds: 35));
       if (response.statusCode != 200) {
         throw Exception('Server returned code ${response.statusCode}');
       }
       final parsed = await compute(parseM3uPlaylist, response.body);
 
-      // Count channels per country so the most popular countries appear first
       final Map<String, int> countryCounts = {};
       for (final ch in parsed) {
         countryCounts[ch.countryCode] = (countryCounts[ch.countryCode] ?? 0) + 1;
@@ -271,7 +369,7 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = 'Could not load TV channels. Please check your internet connection.';
+        _errorMessage = 'Could not load "${_activePlaylist.name}". Check the URL or internet connection.';
         _isLoading = false;
       });
     }
@@ -295,10 +393,322 @@ class _HomeScreenState extends State<HomeScreen> {
         return false;
       }
       return true;
-    });
+    }).toList();
 
-    // Limit rendered tiles to 250 at once to keep Firestick scrolling snappy
-    return filtered.take(250).toList();
+    // Only cap the massive unfiltered Global list; show all channels for regional/custom lists or searches
+    if (_activePlaylist.id == 'preset_global' &&
+        _selectedCountry == 'ALL' &&
+        query.isEmpty &&
+        filtered.length > 500) {
+      return filtered.take(500).toList();
+    }
+    return filtered;
+  }
+
+  void _openPlaylistManagerDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final playlists = _allPlaylists;
+            return AlertDialog(
+              backgroundColor: const Color(0xFF1C1C1C),
+              title: const Row(
+                children: [
+                  Icon(Icons.playlist_play, color: Color(0xFFE50914), size: 28),
+                  SizedBox(width: 8),
+                  Text('Playlist Manager', style: TextStyle(fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: SizedBox(
+                width: 440,
+                height: 400,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TvFocusableCard(
+                            autofocus: true,
+                            backgroundColor: const Color(0xFFE50914),
+                            borderRadius: 10,
+                            onTap: () {
+                              Navigator.pop(dialogContext);
+                              _openAddM3uDialog();
+                            },
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 10),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.add_link, size: 18, color: Colors.white),
+                                  SizedBox(width: 6),
+                                  Text('Add M3U URL', style: TextStyle(fontWeight: FontWeight.bold)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TvFocusableCard(
+                            backgroundColor: const Color(0xFF2D2D2D),
+                            borderRadius: 10,
+                            onTap: () {
+                              Navigator.pop(dialogContext);
+                              _openAddXtreamDialog();
+                            },
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 10),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.vpn_key, size: 18, color: Colors.white),
+                                  SizedBox(width: 6),
+                                  Text('Add Xtream', style: TextStyle(fontWeight: FontWeight.bold)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Expanded(
+                      child: ListView.separated(
+                        itemCount: playlists.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (context, index) {
+                          final pl = playlists[index];
+                          final isActive = pl.id == _activePlaylist.id;
+                          return Row(
+                            children: [
+                              Expanded(
+                                child: TvFocusableCard(
+                                  backgroundColor:
+                                      isActive ? const Color(0xFFE50914) : const Color(0xFF2A2A2A),
+                                  borderRadius: 10,
+                                  onTap: () {
+                                    Navigator.pop(dialogContext);
+                                    _selectPlaylist(pl);
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          isActive ? Icons.check_circle : Icons.tv,
+                                          size: 18,
+                                          color: Colors.white,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            pl.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (!pl.isPreset) ...[
+                                const SizedBox(width: 8),
+                                TvFocusableCard(
+                                  backgroundColor: const Color(0xFF3A1F1F),
+                                  borderRadius: 10,
+                                  onTap: () async {
+                                    setState(() {
+                                      _customPlaylists.removeWhere((p) => p.id == pl.id);
+                                    });
+                                    await _saveCustomPlaylists();
+                                    if (_activePlaylist.id == pl.id) {
+                                      await _selectPlaylist(kPresetPlaylists.first);
+                                    }
+                                    setDialogState(() {});
+                                  },
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(10),
+                                    child: Icon(Icons.delete, size: 18, color: Colors.redAccent),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _openAddM3uDialog() {
+    final nameCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1C1C1C),
+          title: const Text('Add Custom M3U URL'),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Playlist Name (e.g., My IPTV)',
+                    filled: true,
+                    fillColor: Color(0xFF2A2A2A),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: urlCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'M3U URL (http://...)',
+                    filled: true,
+                    fillColor: Color(0xFF2A2A2A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+              onPressed: () async {
+                final name = nameCtrl.text.trim();
+                final url = urlCtrl.text.trim();
+                if (url.isEmpty) return;
+
+                final newPl = PlaylistSource(
+                  id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
+                  name: name.isEmpty ? 'Custom M3U' : name,
+                  url: url,
+                );
+                setState(() => _customPlaylists.add(newPl));
+                await _saveCustomPlaylists();
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                await _selectPlaylist(newPl);
+              },
+              child: const Text('Save & Load', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _openAddXtreamDialog() {
+    final nameCtrl = TextEditingController();
+    final serverCtrl = TextEditingController();
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1C1C1C),
+          title: const Text('Add Xtream Codes Login'),
+          content: SizedBox(
+            width: 400,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Playlist Name',
+                      filled: true,
+                      fillColor: Color(0xFF2A2A2A),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: serverCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Server URL (e.g., http://host:8080)',
+                      filled: true,
+                      fillColor: Color(0xFF2A2A2A),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: userCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Username',
+                      filled: true,
+                      fillColor: Color(0xFF2A2A2A),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Password',
+                      filled: true,
+                      fillColor: Color(0xFF2A2A2A),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+              onPressed: () async {
+                final rawServer = serverCtrl.text.trim().replaceAll(RegExp(r'/+$'), '');
+                final user = Uri.encodeComponent(userCtrl.text.trim());
+                final pass = Uri.encodeComponent(passCtrl.text.trim());
+                if (rawServer.isEmpty || user.isEmpty || pass.isEmpty) return;
+
+                final m3uUrl = '$rawServer/get.php?username=$user&password=$pass&type=m3u_plus&output=ts';
+                final newPl = PlaylistSource(
+                  id: 'xtream_${DateTime.now().millisecondsSinceEpoch}',
+                  name: nameCtrl.text.trim().isEmpty ? 'Xtream Playlist' : nameCtrl.text.trim(),
+                  url: m3uUrl,
+                );
+                setState(() => _customPlaylists.add(newPl));
+                await _saveCustomPlaylists();
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                await _selectPlaylist(newPl);
+              },
+              child: const Text('Save & Load', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   void _openCountryPicker() {
@@ -460,7 +870,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Compact Top Bar: Logo + Search + Country Filter + Reload
+            // Compact Top Bar
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
               child: Row(
@@ -476,7 +886,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       color: Colors.white,
                     ),
                   ),
-                  const SizedBox(width: 18),
+                  const SizedBox(width: 16),
 
                   // Search Bar
                   Expanded(
@@ -514,7 +924,33 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
+
+                  // Playlist Manager Button
+                  TvFocusableCard(
+                    onTap: _openPlaylistManagerDialog,
+                    borderRadius: 24,
+                    backgroundColor: const Color(0xFF262626),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.playlist_play, size: 19, color: Color(0xFFE50914)),
+                          const SizedBox(width: 5),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 110),
+                            child: Text(
+                              _activePlaylist.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
 
                   // Country Filter Button
                   TvFocusableCard(
@@ -524,20 +960,20 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? const Color(0xFF262626)
                         : const Color(0xFFE50914),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                       child: Row(
                         children: [
                           const Icon(Icons.public, size: 18, color: Colors.white),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
                           Text(
                             _selectedCountry == 'ALL' ? 'Country' : _selectedCountry,
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
 
                   // Reload Button
                   TvFocusableCard(
@@ -591,13 +1027,13 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Subtitle / Tip Row
+            // Subtitle Row
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
               child: Row(
                 children: [
                   Text(
-                    '$_selectedCategory (${channels.length}${channels.length == 250 ? '+' : ''})',
+                    '$_selectedCategory (${channels.length})',
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
@@ -620,7 +1056,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Compact Channel Grid
+            // Channel Grid
             Expanded(
               child: _buildBody(channels),
             ),
@@ -911,9 +1347,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       await _videoController?.setPlaybackSpeed(speed);
       if (mounted) setState(() => _playbackSpeed = speed);
-    } catch (_) {
-      // Some live streams lock playback speed to 1.0x
-    }
+    } catch (_) {}
   }
 
   Future<void> _toggleMute() async {
@@ -958,7 +1392,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Favorite Toggle
                       _toolActionTile(
                         autofocus: true,
                         icon: _isFavorite ? Icons.star : Icons.star_border,
@@ -973,8 +1406,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         },
                       ),
                       const SizedBox(height: 8),
-
-                      // Stream Details
                       _toolActionTile(
                         icon: Icons.info_outline,
                         label: 'Stream Details (${_liveResolutionLabel()})',
@@ -984,8 +1415,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         },
                       ),
                       const SizedBox(height: 8),
-
-                      // Mute Toggle
                       _toolActionTile(
                         icon: _isMuted ? Icons.volume_off : Icons.volume_up,
                         label: _isMuted ? 'Unmute Audio' : 'Mute Audio',
@@ -995,8 +1424,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         },
                       ),
                       const SizedBox(height: 8),
-
-                      // Reload Stream
                       _toolActionTile(
                         icon: Icons.refresh,
                         label: 'Reload Stream',
@@ -1006,8 +1433,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         },
                       ),
                       const SizedBox(height: 14),
-
-                      // Playback Speed
                       const Text(
                         'Playback Speed',
                         style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white70),
@@ -1033,8 +1458,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         }).toList(),
                       ),
                       const SizedBox(height: 14),
-
-                      // Screen Size / Aspect Ratio
                       const Text(
                         'Screen Size / Aspect Ratio',
                         style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white70),
@@ -1245,7 +1668,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
           ),
 
-          // Top Stream Tools Overlay Bar
           if (_showTopBar)
             Positioned(
               top: 14,
@@ -1351,7 +1773,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             )
           else
-            // Small button to bring the top bar back whenever needed
             Positioned(
               top: 14,
               right: 16,
