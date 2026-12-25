@@ -6,7 +6,7 @@ on:
   workflow_dispatch: # Allows you to manually click "Run workflow" anytime
 
 permissions:
-  contents: write # Required so GitHub can publish the APK to Releases
+  contents: write # Required so GitHub can publish the APK to Releases.
 
 jobs:
   build:
