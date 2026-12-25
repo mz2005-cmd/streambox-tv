@@ -48,5 +48,9 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Fixes green hue and video rendering bugs on NVIDIA Shield TV -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
     </application>
 </manifest>
